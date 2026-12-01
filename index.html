@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Ramp Designer</title>
+<style>
+  :root { --fg:#1b1f24; --bg:#ffffff; --muted:#5a6370; --line:#d0d5dc; --warn-bg:#fff4d6; --warn-line:#b07a00; --pass:#1d6b35; --fail:#b3261e; --note:#5a6370; }
+  @media (prefers-color-scheme: dark) {
+    :root { --fg:#e6e9ee; --bg:#14171b; --muted:#a0a8b4; --line:#39404a; --warn-bg:#3a2e0c; --warn-line:#e0a92a; --pass:#6fcf8a; --fail:#ff8a80; --note:#a0a8b4; }
+  }
+  * { box-sizing: border-box; }
+  body { margin:0; padding:16px; font:15px/1.45 system-ui, sans-serif; color:var(--fg); background:var(--bg); }
+  main { max-width:1000px; margin:0 auto; }
+  h1 { font-size:1.5rem; margin:0 0 8px; }
+  h2 { font-size:1.15rem; margin:24px 0 8px; border-bottom:1px solid var(--line); padding-bottom:4px; }
+  #disclaimer { border:2px solid var(--warn-line); background:var(--warn-bg); padding:10px 12px; border-radius:6px; font-weight:600; }
+  .grid { display:grid; grid-template-columns:repeat(auto-fit, minmax(180px, 1fr)); gap:10px 16px; }
+  label { display:flex; flex-direction:column; font-size:.9rem; color:var(--muted); }
+  input, select { font:inherit; padding:5px 6px; color:var(--fg); background:var(--bg); border:1px solid var(--line); border-radius:4px; }
+  details { margin-top:12px; }
+  .muted { color:var(--muted); font-size:.9rem; }
+  .err { color:var(--fail); font-weight:600; }
+  table { border-collapse:collapse; width:100%; font-size:.9rem; }
+  th, td { border-bottom:1px solid var(--line); padding:4px 6px; text-align:left; vertical-align:top; }
+  .scroll { overflow-x:auto; }
+  .PASS { color:var(--pass); font-weight:700; }
+  .FAIL { color:var(--fail); font-weight:700; }
+  .NOTE { color:var(--note); font-weight:700; }
+  #svg svg { width:100%; height:auto; color:var(--fg); }
+  #svg .run { color:var(--warn-line); }
+  button { font:inherit; padding:6px 14px; cursor:pointer; }
+  @media print {
+    .noprint, details, button { display:none !important; }
+    body { padding:0; color:#000; background:#fff; }
+    #disclaimer { display:block !important; border:2px solid #000; background:#fff; }
+  }
+</style>
+</head>
+<body>
+<main>
+  <h1>Ramp Designer</h1>
+  <div id="disclaimer" role="note">This is a planning aid. A qualified builder and the local code office decide the design. It is not a structural design. A qualified builder or designer and the local building code office decide dimensions, materials, footings, and permits. Codes differ by place and change over time.</div>
+
+  <h2>Input</h2>
+  <form id="form" class="grid" onsubmit="return false">
+    <label>Rise, ground to door (in)<input id="riseIn" type="number" min="0.125" max="120" step="0.125" value="30"></label>
+    <label>Clear width between rails (in)<input id="widthIn" type="number" min="12" max="120" step="0.125" value="36"></label>
+    <label>Slope
+      <select id="slopeRun"><option value="12">1:12</option><option value="16">1:16</option><option value="20">1:20</option></select>
+    </label>
+    <label>Layout
+      <select id="shape"><option value="straight">straight</option><option value="switchback">switchback</option></select>
+    </label>
+    <label>Rule profile
+      <select id="profile"><option value="ADA2010">ADA2010</option><option value="IRC">IRC</option></select>
+    </label>
+  </form>
+  <details class="noprint" open>
+    <summary>Assumptions (editable). Sizes are placeholders, not a design.</summary>
+    <div class="grid" id="assume"></div>
+  </details>
+  <p class="noprint"><button type="button" id="print">Print</button></p>
+  <p id="error" class="err" role="alert"></p>
+
+  <div id="out">
+    <h2>Layout</h2>
+    <p id="profileUsed" class="muted"></p>
+    <div class="scroll"><table id="runs"></table></div>
+    <div class="scroll"><table id="landings"></table></div>
+    <p id="footprint"></p>
+    <div id="svg"></div>
+
+    <h2>Rule check</h2>
+    <div class="scroll"><table id="rules"></table></div>
+    <ul id="notes" class="muted"></ul>
+
+    <h2>Materials list</h2>
+    <p class="muted">Sizes are placeholders, not a design. Waste is added to deck board and handrail footage.</p>
+    <div class="scroll"><table id="materials"></table></div>
+
+    <h2>Stock to buy</h2>
+    <div class="scroll"><table id="stock"></table></div>
+
+    <h2>Cut list</h2>
+    <p class="muted">Post lengths are deck height plus rail height. Footing depth is extra and set by the builder. Saw kerf is not counted.</p>
+    <div class="scroll"><table id="cuts"></table></div>
+  </div>
+</main>
+<script src="src/ramp.js"></script>
+<script>
+(function () {
+  "use strict";
+  const R = window.Ramp;
+  const $ = (id) => document.getElementById(id);
+  document.getElementById("disclaimer").textContent = R.disclaimer();
+  const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+  const fi = (v) => v + " in (" + R.ftIn(v) + ")";
+
+  // Build the assumptions panel from the module defaults.
+  const defs = R.defaultAssumptions();
+  defs.railOffsetIn = 3.5;
+  const box = $("assume");
+  for (const k of Object.keys(defs)) {
+    const v = Array.isArray(defs[k]) ? defs[k].join(", ") : defs[k];
+    const type = typeof defs[k] === "number" ? "number" : "text";
+    box.insertAdjacentHTML("beforeend", '<label>' + esc(k) + '<input data-k="' + esc(k) + '" type="' + type + '" step="any" value="' + esc(v) + '"></label>');
+  }
+
+  function table(el, head, rows) {
+    el.innerHTML = "<thead><tr>" + head.map((h) => "<th>" + esc(h) + "</th>").join("") + "</tr></thead><tbody>" +
+      rows.map((r) => "<tr>" + r.map((c) => "<td>" + c + "</td>").join("") + "</tr>").join("") + "</tbody>";
+  }
+
+  function render() {
+    $("error").textContent = "";
+    const a = {};
+    let railOffsetIn = 3.5;
+    box.querySelectorAll("input").forEach((i) => {
+      if (i.dataset.k === "railOffsetIn") railOffsetIn = i.value;
+      else a[i.dataset.k] = i.type === "number" ? Number(i.value) : i.value;
+    });
+    try {
+      const lr = R.layout({
+        riseIn: $("riseIn").value, widthIn: $("widthIn").value, slopeRun: Number($("slopeRun").value),
+        shape: $("shape").value, profile: $("profile").value, railOffsetIn,
+      });
+      const rules = R.checkRules(lr, lr.profile, a);
+      const t = R.takeoff(lr, a);
+      const cl = R.cutList(lr, a);
+      $("out").hidden = false;
+      $("profileUsed").textContent = "Profile used: " + lr.profile + " - " + lr.profileName;
+      table($("runs"), ["Run", "Rise", "Length", "Clear width", "Slope"],
+        lr.runs.map((r) => [r.index, r.riseIn + " in", esc(fi(r.lengthIn)), r.widthIn + " in", "1:" + lr.slopeRun]));
+      table($("landings"), ["Landing", "Length", "Width"],
+        lr.landings.map((l) => [esc(l.kind), esc(fi(l.lengthIn)), esc(fi(l.widthIn))]));
+      $("footprint").textContent = "Footprint: " + fi(lr.footprint.lengthIn) + " x " + fi(lr.footprint.widthIn) +
+        ". Outside width per run: " + lr.outsideWidthIn + " in (clear width + 2 x " + lr.railOffsetIn + " in for rails and posts).";
+      $("svg").innerHTML = R.sideViewSvg(lr);
+      table($("rules"), ["Rule", "Status", "Check", "Source", "Section", "Detail"],
+        rules.rules.map((r) => [r.id, '<span class="' + r.status + '">' + r.status + "</span>", esc(r.title), esc(r.source), esc(r.section), esc(r.detail)]));
+      $("notes").innerHTML = lr.notes.map((n) => "<li>" + esc(n) + "</li>").join("") +
+        "<li>The tool checks entered numbers against public values. It does not make a ramp compliant.</li>";
+      table($("materials"), ["Member", "Nominal", "Pieces", "Linear in", "With waste"],
+        t.materials.map((m) => [esc(m.member), esc(m.nominal), m.count, esc(fi(m.linearIn)), esc(fi(m.linearInWithWaste))]));
+      table($("stock"), ["Member", "Nominal", "Stock length", "Count"],
+        cl.stockSummary.map((s) => [esc(s.member), esc(s.nominal), esc(fi(s.stockLengthIn)), s.count]));
+      table($("cuts"), ["Piece", "Member", "Nominal", "From", "Length", "Cuts", "Note"],
+        cl.pieces.map((p) => [p.id, esc(p.member), esc(p.nominal), esc(p.from), esc(fi(p.lengthIn)), p.cutsIn.join(" + ") + " in", esc(p.note)]));
+    } catch (e) {
+      $("out").hidden = true;
+      $("error").textContent = e.message;
+    }
+  }
+
+  document.querySelectorAll("input, select").forEach((el) => el.addEventListener("input", render));
+  $("print").addEventListener("click", () => window.print());
+  render();
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,32 @@
+name: ci
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  test:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest]
+        node: ["20", "22"]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+      - name: Tests
+        run: node --test
+      - name: Demo
+        run: node demo.js
+      - name: Demo planted fail (expects exit 1)
+        shell: bash
+        run: |
+          set +e
+          node demo.js --file sample/fail-width-32.json
+          code=$?
+          echo "exit code $code"
+          test "$code" -eq 1
