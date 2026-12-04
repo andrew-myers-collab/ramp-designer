@@ -103,3 +103,7 @@ Cut list: every piece with its member, size, source segment, and length. Stock i
 - IRC values for clear width and edge protection are not coded; the tool says "confirm with the code office". The IRC section numbers are from the 2024 edition as known to the author and were not checked online for this release; confirm them with the code office.
 
 All data is synthetic.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
